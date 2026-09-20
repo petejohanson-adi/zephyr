@@ -418,6 +418,40 @@ def dt_chosen_partition_addr(kconf, name, chosen, index=0, unit=None):
         return hex(_dt_chosen_partition_addr(kconf, chosen, unit))
 
 
+def _dt_node_str_prop_generic(node_search_function, search_arg, prop):
+    """
+    This function takes the 'node_search_function' and uses it to search for
+    a node with 'search_arg' and if node exists, checks if 'prop' exists
+    inside the node and is a string, and returning the value.
+    """
+    try:
+        node = node_search_function(search_arg)
+    except edtlib.EDTError:
+        return None
+
+    if node is None:
+        return None
+
+    if prop not in node.props:
+        return None
+
+    if node.props[prop].type != "string":
+        return None
+
+    return node.props[prop].val
+
+def dt_node_str_prop(kconf, _, path, prop):
+    """
+    This function takes a 'path' and looks for an EDT node at that path. If it
+    finds an EDT node, it will look to see if that node has a string property
+    by the name of 'prop'.  If the 'prop' exists it will return it, otherwise
+    return "".
+    """
+    if doc_mode or edt is None:
+        return None
+
+    return _dt_node_str_prop_generic(edt.get_node, path, prop)
+
 def _dt_node_reg_addr(kconf, path, index=0, unit=None):
     """
     This function takes a 'path' and looks for an EDT node at that path. If it
@@ -1391,6 +1425,7 @@ functions = {
         "dt_nodelabel_reg_size_int": (dt_nodelabel_reg, 1, 3),
         "dt_nodelabel_reg_size_hex": (dt_nodelabel_reg, 1, 3),
         "dt_node_bool_prop": (dt_node_bool_prop, 2, 2),
+        "dt_node_str_prop": (dt_node_str_prop, 2, 2),
         "dt_nodelabel_bool_prop": (dt_nodelabel_bool_prop, 2, 2),
         "dt_nodelabel_int_prop": (dt_nodelabel_int_prop, 2, 2),
         "dt_chosen_bool_prop": (dt_chosen_bool_prop, 2, 2),

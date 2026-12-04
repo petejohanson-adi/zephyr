@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright Analog Devices, Inc
+# SPDX-License-Identifier: Apache-2.0
+
+include: "snps,dwc3.yaml"
+
+description: |
+    Alif DWC3 Controller in device mode
+
+compatible: "alif,ensemble-usb-device"
+
+
+

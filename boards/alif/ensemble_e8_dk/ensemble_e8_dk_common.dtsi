@@ -94,7 +94,7 @@
 		joy_center: joy_center {
 			gpios = <&lpgpio 4 GPIO_ACTIVE_LOW>;
 			label = "JOY_SW5";
-			zephyr,code = <INPUT_KEY_ENTER>;
+			zephyr,code = <INPUT_KEY_0>;
 		};
 	};
 

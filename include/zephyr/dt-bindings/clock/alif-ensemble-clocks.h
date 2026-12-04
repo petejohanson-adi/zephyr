@@ -251,7 +251,6 @@
 
 /** @} */
 
-
 /**
  * @name Display subsystem clocks
  *
@@ -297,5 +296,26 @@
 
 /** @} */
 
+/**
+ * @name USB clocks
+ *
+ * The USB PHY 20MHz clock drives the USB PHY. Its gate in the CGU clock enable
+ * register also gates 10M_CLK for the other peripherals it feeds.
+ *
+ * The USB PHY PoR Reset also resides under the general clock control system,
+ * and must be cleared during PHY pow
+ *
+ * @{
+ */
+
+/** USB peripheral clock */
+#define ALIF_USB_CLK           \
+	ALIF_CLK_CFG(CLKCTL_PER_MST, PERIPH_CLK_ENA, 20U, 1U, 0U, 0U, 0U, ALIF_PARENT_CLK_SYST_HCLK)
+
+/** USB PHY 20MHz clock sourced from 10M_CLK */
+#define ALIF_USB_10M_CLK           \
+	ALIF_CLK_CFG(CGU, CLK_ENA, 22U, 1U, 0U, 0U, 0U, ALIF_PARENT_CLK_SYST_HCLK)
+
+/** @} */
 
 #endif /* ZEPHYR_INCLUDE_DT_BINDINGS_CLOCK_ALIF_ENSEMBLE_CLOCKS_H_ */

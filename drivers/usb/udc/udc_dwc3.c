@@ -504,6 +504,12 @@ struct udc_dwc3_trb {
 	uint32_t ctrl;
 } __packed __aligned(16);
 
+#define UDC_DWC3_PHY_IFACE_UTMI		0
+#define UDC_DWC3_PHY_IFACE_ULPI		1
+
+#define UDC_DWC3_PHY_IFACE_8BIT		0
+#define UDC_DWC3_PHY_IFACE_16BIT	1
+
 /*
  * Controller configuration items that can remain in non-volatile memory
  */
@@ -517,6 +523,10 @@ struct udc_dwc3_config {
 	struct udc_dwc3_trb (*trb_buf_out)[CONFIG_UDC_DWC3_TRB_NUM];
 	/* USB device configuration */
 	int maximum_speed_idx;
+	/* PHY Interface Type */
+	uint8_t phy_type;
+	/* PHY Interface Width */
+	uint8_t phy_width;
 	/* Pointers to event buffer fetched by DWC3 with DMA */
 	volatile uint32_t *evt_buf;
 	/* Data used by vendor-specific functions ("quirks") */
@@ -578,6 +588,8 @@ struct udc_dwc3_data {
 #endif
 	/* Next expected control transfer */
 	atomic_t expected_xfer;
+	/* Saved state when disable/restore phy */
+	uint32_t phy_susp_state;
 };
 
 /*
@@ -618,7 +630,9 @@ struct udc_dwc3_vendor_quirks {
 #define UDC_DWC3_QUIRK_CFG(dev)  (((const struct udc_dwc3_config *)(dev->config))->quirk_config)
 #define UDC_DWC3_QUIRK_DATA(dev) (((const struct udc_dwc3_config *)(dev->config))->quirk_data)
 
-#if DT_HAS_COMPAT_STATUS_OKAY(snps_dwc3 /* <- replace with your more specific compatible */)
+#if DT_HAS_COMPAT_STATUS_OKAY(alif_ensemble_usb_device)
+#include "udc_dwc3_alif.h"
+#elif DT_HAS_COMPAT_STATUS_OKAY(snps_dwc3 /* <- replace with your more specific compatible */)
 #include "udc_dwc3_qemu.h"
 #endif
 
@@ -684,12 +698,48 @@ static void udc_dwc3_unlock(const struct device *const dev)
  * is reset whenever the command completes.
  */
 
+static void udc_dwc3_disable_phy_suspend(const struct device *const dev)
+{
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	struct udc_dwc3_data *const priv = udc_get_private(dev);
+	uint32_t reg;
+
+	priv->phy_susp_state = 0;
+	reg = sys_read32(base + UDC_DWC3_GUSB2PHYCFG);
+
+	if (reg & UDC_DWC3_GUSB2PHYCFG_SUSPHY) {
+		priv->phy_susp_state |= UDC_DWC3_GUSB2PHYCFG_SUSPHY;
+		reg &= ~UDC_DWC3_GUSB2PHYCFG_SUSPHY;
+	}
+	if (reg & UDC_DWC3_GUSB2PHYCFG_ENBLSLPM) {
+		priv->phy_susp_state |= UDC_DWC3_GUSB2PHYCFG_ENBLSLPM;
+		reg &= ~UDC_DWC3_GUSB2PHYCFG_ENBLSLPM;
+	}
+
+	if (priv->phy_susp_state) {
+		sys_write32(reg, base + UDC_DWC3_GUSB2PHYCFG);
+	}
+}
+
+static void udc_dwc3_restore_phy_suspend(const struct device *const dev)
+{
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	struct udc_dwc3_data *const priv = udc_get_private(dev);
+
+	if (priv->phy_susp_state) {
+		sys_set_bits(base + UDC_DWC3_GUSB2PHYCFG, priv->phy_susp_state);
+	}
+}
+
 static uint32_t udc_dwc3_depcmd(const struct device *const dev,
 				const uint32_t addr, const uint32_t cmd)
 {
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 	k_timepoint_t end = sys_timepoint_calc(K_MSEC(1000));
 	uint32_t reg;
+
+	/* Suspend the PHY before issueing a command */
+	udc_dwc3_disable_phy_suspend(dev);
 
 	sys_write32(cmd | UDC_DWC3_DEPCMD_CMDACT, base + addr);
 
@@ -701,6 +751,9 @@ static uint32_t udc_dwc3_depcmd(const struct device *const dev,
 			break;
 		}
 	} while ((reg & UDC_DWC3_DEPCMD_CMDACT) != 0);
+
+	/* Resume the PHY */
+	udc_dwc3_restore_phy_suspend(dev);
 
 	switch (reg & UDC_DWC3_DEPCMD_STATUS_MASK) {
 	case UDC_DWC3_DEPCMD_STATUS_OK:
@@ -1162,6 +1215,74 @@ static void udc_dwc3_ctrl_next(const struct device *const dev)
 	}
 }
 
+static void udc_dwc3_configure_usb2_phy(const struct device *const dev)
+{
+	const struct udc_dwc3_config *const cfg = dev->config;
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	uint32_t reg;
+
+	/* Configure Global USB2 PHY Configuration Register */
+
+	reg = sys_read32(base + UDC_DWC3_GUSB2PHYCFG);
+
+	/* The PHY must not be enabled for auto-resume in device mode.
+	 * Therefore, the field GUSB2PHYCFG[15] (ULPIAutoRes) must be written with '0'
+	 *  during the power-on initialization in case the reset value is '1'.
+	 */
+	if (reg & UDC_DWC3_GUSB2PHYCFG_ULPIAUTORES) {
+		reg &= ~UDC_DWC3_GUSB2PHYCFG_ULPIAUTORES;
+	}
+
+	reg &= ~(UDC_DWC3_GUSB2PHYCFG_PHYIF | UDC_DWC3_GUSB2PHYCFG_USBTRDTIM_MASK
+			| UDC_DWC3_GUSB2PHYCFG_ULPI_UTMI_SEL);
+	/* Enable PHYIF  */
+	if (cfg->phy_type == UDC_DWC3_PHY_IFACE_UTMI) {
+		reg |= UDC_DWC3_GUSB2PHYCFG_PHYIF | UDC_DWC3_GUSB2PHYCFG_SUSPHY;
+
+		if (cfg->phy_width == UDC_DWC3_PHY_IFACE_16BIT) {
+			reg |= UDC_DWC3_GUSB2PHYCFG_USBTRDTIM_16BIT;
+		}
+	} else {
+		reg |= UDC_DWC3_GUSB2PHYCFG_USBTRDTIM_8BIT;
+	}
+
+	sys_write32(reg, base + UDC_DWC3_GUSB2PHYCFG);
+}
+
+static void udc_dwc3_dev_soft_reset(const struct device *const dev)
+{
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	uint32_t reg;
+
+	/* Configure and reset the Device Controller */
+	/* TODO confirm that DWC_USB3_EN_LPM_ERRATA == 1 */
+	reg = UDC_DWC3_DCTL_CSFTRST;
+	reg |= FIELD_PREP(UDC_DWC3_DCTL_LPM_NYET_THRES_MASK, 15);
+	sys_write32(reg, base + UDC_DWC3_DCTL);
+	while (sys_read32(base + UDC_DWC3_DCTL) & UDC_DWC3_DCTL_CSFTRST) {
+		continue;
+	}
+}
+
+static void udc_dwc3_configure_burst_transfer(const struct device *const dev)
+{
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	uint32_t reg;
+
+	/* Enable AXI64 bursts for various sizes expected */
+	reg = sys_read32(base + UDC_DWC3_GSBUSCFG0);
+	reg |= UDC_DWC3_GSBUSCFG0_INCR32BRSTENA;
+	reg = UDC_DWC3_GSBUSCFG0_INCR256BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR128BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR64BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR32BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR16BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR8BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCR4BRSTENA;
+	reg |= UDC_DWC3_GSBUSCFG0_INCRBRSTENA;
+	sys_set_bits(base + UDC_DWC3_GSBUSCFG0, reg);
+}
+
 /*
  * Events
  *
@@ -1176,24 +1297,9 @@ static void udc_dwc3_on_soft_reset(const struct device *const dev)
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 	uint32_t reg;
 
-	/* Configure and reset the Device Controller */
-	/* TODO confirm that DWC_USB3_EN_LPM_ERRATA == 1 */
-	reg = UDC_DWC3_DCTL_CSFTRST;
-	reg |= FIELD_PREP(UDC_DWC3_DCTL_LPM_NYET_THRES_MASK, 15);
-	sys_write32(reg, base + UDC_DWC3_DCTL);
-	while (sys_read32(base + UDC_DWC3_DCTL) & UDC_DWC3_DCTL_CSFTRST) {
-		continue;
-	}
+	udc_dwc3_configure_usb2_phy(dev);
 
-	/* Enable AXI64 bursts for various sizes expected */
-	reg = UDC_DWC3_GSBUSCFG0_INCR256BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR128BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR64BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR32BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR16BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR8BRSTENA;
-	reg |= UDC_DWC3_GSBUSCFG0_INCR4BRSTENA;
-	sys_set_bits(base + UDC_DWC3_GSBUSCFG0, reg);
+	udc_dwc3_configure_burst_transfer(dev);
 
 	/* Letting GTXTHRCFG and GRXTHRCFG unchanged */
 
@@ -1247,8 +1353,12 @@ static void udc_dwc3_on_soft_reset(const struct device *const dev)
 	reg |= FIELD_PREP(UDC_DWC3_DCFG_NUMP_MASK, 15);
 	sys_write32(reg, base + UDC_DWC3_DCFG);
 
-	/* Enable reception of all USB events except UDC_DWC3_DEVTEN_ULSTCNGEN */
-	reg = UDC_DWC3_DEVTEN_INACTTIMEOUTRCVEDEN;
+	/* Configure control endpoints */
+	udc_dwc3_depcmd_start_config(dev, true);
+
+	/* Enable reception of all USB events */
+	reg = sys_read32(base + UDC_DWC3_DEVTEN);
+	reg |= UDC_DWC3_DEVTEN_INACTTIMEOUTRCVEDEN;
 	reg |= UDC_DWC3_DEVTEN_VNDRDEVTSTRCVEDEN;
 	reg |= UDC_DWC3_DEVTEN_EVNTOVERFLOWEN;
 	reg |= UDC_DWC3_DEVTEN_CMDCMPLTEN;
@@ -1257,11 +1367,9 @@ static void udc_dwc3_on_soft_reset(const struct device *const dev)
 	reg |= UDC_DWC3_DEVTEN_WKUPEVTEN;
 	reg |= UDC_DWC3_DEVTEN_CONNECTDONEEN;
 	reg |= UDC_DWC3_DEVTEN_USBRSTEN;
+	reg |= UDC_DWC3_DEVTEN_ULSTCNGEN;
 	reg |= UDC_DWC3_DEVTEN_DISCONNEVTEN;
 	sys_write32(reg, base + UDC_DWC3_DEVTEN);
-
-	/* Configure control endpoints */
-	udc_dwc3_depcmd_start_config(dev, true);
 }
 
 static void udc_dwc3_on_usb_reset(const struct device *const dev)
@@ -1774,7 +1882,7 @@ static void udc_dwc3_event_worker(struct k_work *work)
 	while (sys_read32(base + UDC_DWC3_GEVNTCOUNT(0)) > 0) {
 		const uint32_t evt = cfg->evt_buf[priv->evt_next];
 
-		/* Dispatch the even directly from IRQ */
+		/* Dispatch the event directly from IRQ */
 		udc_dwc3_handle_event(dev, evt);
 
 		/* Move to next event entry for both hardware and software */
@@ -1795,7 +1903,6 @@ static void udc_dwc3_irq_handler(void *const ptr)
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 
 	k_work_submit_to_queue(udc_get_work_q(), &priv->event_work);
-
 	/* Disable further interrupts until all events are processed */
 	sys_set_bits(base + UDC_DWC3_GEVNTSIZ(0), UDC_DWC3_GEVNTSIZ_EVNTINTRPTMASK);
 	cfg->irq_disable_func();
@@ -1816,7 +1923,7 @@ static int udc_dwc3_ep_enqueue(const struct device *const dev,
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 
 	LOG_DBG("Enqueueing buf %p, data %p, size %u, len %u, ep 0x%02x %u:%u:%u",
-		buf, buf->data, buf->size, buf->len, ep_cfg->addr, bi.setup, bi.data, bi.status);
+		(void *)buf, (void *)buf->data, buf->size, buf->len, ep_cfg->addr, bi.setup, bi.data, bi.status);
 
 	udc_buf_put(ep_cfg, buf);
 
@@ -2031,6 +2138,8 @@ static int udc_dwc3_enable(const struct device *const dev)
 	const struct udc_dwc3_config *const cfg = dev->config;
 	struct udc_dwc3_data *const priv = udc_get_private(dev);
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	k_timepoint_t end = sys_timepoint_calc(K_MSEC(500));
+	uint32_t reg;
 	int ret;
 
 	LOG_INF("Enabling DWC3 driver");
@@ -2045,6 +2154,29 @@ static int udc_dwc3_enable(const struct device *const dev)
 
 	/* Enable the DWC3 events */
 	sys_set_bits(base + UDC_DWC3_DCTL, UDC_DWC3_DCTL_RUNSTOP);
+
+	do {
+		reg = sys_read32(base + UDC_DWC3_DSTS);
+
+		if (sys_timepoint_expired(end)) {
+			LOG_ERR("command expired");
+			break;
+		}
+	} while ((reg & UDC_DWC3_DSTS_DEVCTRLHLT) != 0);
+
+	/* Configure the control OUT endpoint */
+	ret = udc_ep_enable_internal(dev, USB_CONTROL_EP_OUT, USB_EP_TYPE_CONTROL, 64, 0);
+	if (ret != 0) {
+		LOG_ERR("could not enable control OUT ep");
+		return ret;
+	}
+
+	/* Configure the control IN endpoint */
+	ret = udc_ep_enable_internal(dev, USB_CONTROL_EP_IN, USB_EP_TYPE_CONTROL, 64, 0);
+	if (ret != 0) {
+		LOG_ERR("could not enable control IN ep");
+		return ret;
+	}
 
 	/* Enable the IRQ (for now, just schedule a first work queue job) */
 	cfg->irq_enable_func();
@@ -2076,6 +2208,11 @@ static int udc_dwc3_init(const struct device *const dev)
 		return ret;
 	}
 
+	/* Configure and reset the Device Controller */
+	/* TODO confirm that DWC_USB3_EN_LPM_ERRATA == 1 */
+	udc_dwc3_dev_soft_reset(dev);
+	k_sleep(K_USEC(100));
+
 	/* Issue a soft reset to the core and USB2 and USB3 PHY */
 	sys_set_bits(base + UDC_DWC3_GCTL, UDC_DWC3_GCTL_CORESOFTRESET);
 	sys_set_bits(base + UDC_DWC3_GUSB3PIPECTL, UDC_DWC3_GUSB3PIPECTL_PHYSOFTRST);
@@ -2086,25 +2223,13 @@ static int udc_dwc3_init(const struct device *const dev)
 	sys_clear_bits(base + UDC_DWC3_GUSB3PIPECTL, UDC_DWC3_GUSB3PIPECTL_PHYSOFTRST);
 	sys_clear_bits(base + UDC_DWC3_GUSB2PHYCFG, UDC_DWC3_GUSB2PHYCFG_PHYSOFTRST);
 
+	k_sleep(K_USEC(100));
+
 	/* Teriminate the reset of the DWC3 core after it */
 	sys_clear_bits(base + UDC_DWC3_GCTL, UDC_DWC3_GCTL_CORESOFTRESET);
 
 	/* The USB core was reset, configure it as documented */
 	udc_dwc3_on_soft_reset(dev);
-
-	/* Configure the control OUT endpoint */
-	ret = udc_ep_enable_internal(dev, USB_CONTROL_EP_OUT, USB_EP_TYPE_CONTROL, 512, 0);
-	if (ret != 0) {
-		LOG_ERR("could not enable control OUT ep");
-		return ret;
-	}
-
-	/* Configure the control IN endpoint */
-	ret = udc_ep_enable_internal(dev, USB_CONTROL_EP_IN, USB_EP_TYPE_CONTROL, 512, 0);
-	if (ret != 0) {
-		LOG_ERR("could not enable control IN ep");
-		return ret;
-	}
 
 #if CONFIG_UDC_DWC3_SHELL
 	/* Initialize default queue sizes */
@@ -2360,7 +2485,7 @@ static int udc_dwc3_driver_preinit(const struct device *const dev)
 										\
 	static __nocache uint32_t udc_dwc3_dma_evt_buf_##n			\
 		[CONFIG_UDC_DWC3_EVENTS_NUM]					\
-		__aligned(16);							\
+		__aligned(CONFIG_UDC_DWC3_EVENTS_NUM * sizeof(uint32_t));	\
 										\
 	static __nocache struct udc_dwc3_trb udc_dwc3_dma_trb_i##n		\
 		[DT_INST_PROP(n, num_in_endpoints)][CONFIG_UDC_DWC3_TRB_NUM]	\
@@ -2380,6 +2505,8 @@ static int udc_dwc3_driver_preinit(const struct device *const dev)
 		DEVICE_MMIO_NAMED_ROM_INIT_BY_NAME(base, DT_DRV_INST(n)),	\
 		.quirk_data = &udc_dwc3_quirk_data_##n,				\
 		.quirk_config = &udc_dwc3_quirk_config_##n,			\
+		.phy_type = DT_INST_ENUM_IDX(n, phy_iface),			\
+		.phy_width = DT_INST_ENUM_IDX(n, phy_iface_width),		\
 		.num_in_eps = DT_INST_PROP(n, num_in_endpoints),		\
 		.num_out_eps = DT_INST_PROP(n, num_out_endpoints),		\
 		.ep_data_in  = udc_dwc3_ep_data_i##n,				\

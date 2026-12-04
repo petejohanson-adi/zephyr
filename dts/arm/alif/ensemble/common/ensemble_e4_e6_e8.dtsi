@@ -63,6 +63,19 @@
 		status = "disabled";
 	};
 
+	usb: usb@48200000 {
+		compatible = "alif,ensemble-usb-device", "snps,dwc3";
+		reg = <0x48200000 0x1000000>;
+		reg-names = "base";
+		clocks = <&clockctrl ALIF_USB_CLK>,
+			 <&clockctrl ALIF_USB_10M_CLK>;
+		maximum-speed = "high-speed";
+		num-bidir-endpoints = <4>;
+		num-in-endpoints = <4>;
+		num-out-endpoints = <4>;
+		status = "disabled";
+	};
+
 	gpio9: gpio@49009000 {
 		compatible = "snps,designware-gpio";
 		reg = <0x49009000 0x1000>;

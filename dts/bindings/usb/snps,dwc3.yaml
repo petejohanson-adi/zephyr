@@ -20,3 +20,17 @@ properties:
 
   num-out-endpoints:
     required: true
+
+  phy-iface:
+    type: string
+    default: "utmi"
+    enum:
+      - "utmi"
+      - "ulpi"
+
+  phy-iface-width:
+    type: int
+    default: 16
+    enum:
+      - 8
+      - 16

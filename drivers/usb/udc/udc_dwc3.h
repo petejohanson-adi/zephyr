@@ -244,7 +244,6 @@ struct udc_dwc3_config {
 
 #if DT_HAS_COMPAT_STATUS_OKAY(rockchip_rk3588_dwc3)
 #include "udc_dwc3_rk3588.h"
-#endif
 
 #define UDC_DWC3_VENDOR_QUIRK_GET(n)                                                               \
 	COND_CODE_1(DT_NODE_HAS_COMPAT(DT_DRV_INST(n), rockchip_rk3588_dwc3),                      \
@@ -253,5 +252,27 @@ struct udc_dwc3_config {
 #define UDC_DWC3_VENDOR_QUIRK_DATA_GET(n)                                                          \
 	COND_CODE_1(DT_NODE_HAS_COMPAT(DT_DRV_INST(n), rockchip_rk3588_dwc3),                      \
 		    (&dwc3_rk3588_u2phy_##n), (NULL))
+
+#elif DT_HAS_COMPAT_STATUS_OKAY(alif_ensemble_dwc3)
+
+#include "udc_dwc3_alif.h"
+
+#define UDC_DWC3_VENDOR_QUIRK_GET(n)                                                               \
+	COND_CODE_1(DT_NODE_HAS_COMPAT(DT_DRV_INST(n), alif_ensemble_dwc3),                      \
+		    (&dwc3_alif_quirks), (NULL))
+
+#define UDC_DWC3_VENDOR_QUIRK_DATA_GET(n)                                                          \
+	COND_CODE_1(DT_NODE_HAS_COMPAT(DT_DRV_INST(n), alif_ensemble_dwc3),                      \
+		    (&dwc3_alif_quirks_data_##n), (NULL))
+
+#endif
+
+#ifndef UDC_DWC3_VENDOR_QUIRK_GET
+#define UDC_DWC3_VENDOR_QUIRK_GET(n)    NULL
+#endif
+
+#ifndef UDC_DWC3_VENDOR_QUIRK_DATA_GET
+#define UDC_DWC3_VENDOR_QUIRK_DATA_GET(n)    NULL
+#endif
 
 #endif /* ZEPHYR_DRIVERS_USB_UDC_DWC3_H */

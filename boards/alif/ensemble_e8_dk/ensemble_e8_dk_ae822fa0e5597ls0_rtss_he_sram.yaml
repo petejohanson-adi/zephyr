@@ -14,3 +14,5 @@ supported:
   - i2c
   - netif:eth
   - ptp_clock
+  - usb_device
+  - usbd

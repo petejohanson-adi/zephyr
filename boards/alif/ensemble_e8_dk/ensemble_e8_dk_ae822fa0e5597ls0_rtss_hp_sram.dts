@@ -5,7 +5,7 @@
 
 #include "ensemble_e8_dk_ae822fa0e5597ls0_rtss_hp.dts"
 
-/* Ethernet DMA to DTCM is not supported */
+/* Ethernet/USB DMA to DTCM is not supported */
 / {
 	chosen {
 		zephyr,sram = &sram0;
@@ -26,4 +26,12 @@
 
 &ptp_clock {
 	status = "okay";
+};
+
+&phy_pwr {
+       status = "okay";
+};
+
+zephyr_udc0: &usb {
+       status = "okay";
 };

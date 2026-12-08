@@ -17,3 +17,5 @@ supported:
   - mspi
   - netif:eth
   - ptp_clock
+  - usb_device
+  - usbd

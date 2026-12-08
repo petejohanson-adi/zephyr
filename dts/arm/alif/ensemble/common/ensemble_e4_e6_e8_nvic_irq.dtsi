@@ -149,3 +149,8 @@
 	interrupt-parent = <&nvic>;
 	interrupts = <97 0>;
 };
+
+&usb {
+       interrupt-parent = <&nvic>;
+       interrupts = <101 0>;
+};

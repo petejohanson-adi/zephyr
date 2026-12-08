@@ -7,7 +7,7 @@ description: |
 
 compatible: "reset-mmio"
 
-include: [base.yaml]
+include: [base.yaml, reset-controller.yaml]
 
 properties:
   reg:
@@ -22,3 +22,9 @@ properties:
   active-low:
     description: Reset is active in low state.
     type: boolean
+
+  "#reset-cells":
+    const: 1
+
+reset-cells:
+- id

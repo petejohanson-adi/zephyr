@@ -18,3 +18,5 @@ supported:
   - netif:eth
   - ptp_clock
   - sdhc
+  - usb_device
+  - usbd

@@ -63,6 +63,24 @@
 		status = "disabled";
 	};
 
+	usb_reset: usb_reset@4903f0ac {
+		reg = <0x4903F0AC 0x1>;
+		compatible = "reset-mmio";
+		num-resets = <9>;
+		#reset-cells = <1>;
+	};
+
+	usb: usb@48200000 {
+	        compatible = "alif,ensemble-dwc3", "snps,dwc3";
+	        reg = <0x48200000 0x1000000>;
+	        reg-names = "base";
+	        clocks = <&clockctrl ALIF_USB_CLK>,
+	                 <&clockctrl ALIF_USB_10M_CLK>;
+		resets = <&usb_reset 8>; // TODO: Define for the reset bit!
+	        maximum-speed = "high-speed";
+	        status = "disabled";
+	};
+
 	gpio9: gpio@49009000 {
 		compatible = "snps,designware-gpio";
 		reg = <0x49009000 0x1000>;

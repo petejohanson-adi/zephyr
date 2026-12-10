@@ -27,16 +27,29 @@
 		};
 	};
 
-	itcm: itcm@0 {
-		compatible = "zephyr,memory-region", "arm,itcm";
-		reg = <0x00000000 DT_SIZE_K(256)>;
-		zephyr,memory-region = "ITCM";
-	};
+	tcm {
+		#address-cells = <1>;
+		#size-cells = <1>;
 
-	dtcm: dtcm@20000000 {
-		compatible = "zephyr,memory-region", "arm,dtcm";
-		reg = <0x20000000 DT_SIZE_K(256)>;
-		zephyr,memory-region = "DTCM";
+		itcm: itcm@0 {
+			compatible = "zephyr,memory-region", "arm,itcm";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			reg = <0x00000000 DT_SIZE_K(256) 0x58000000 DT_SIZE_K(256)>;
+			reg-names = "local", "global";
+			ranges = <0x00000000 0x58000000 DT_SIZE_K(256)>;
+			zephyr,memory-region = "ITCM";
+		};
+
+		dtcm: dtcm@20000000 {
+			compatible = "zephyr,memory-region", "arm,dtcm";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			reg = <0x20000000 DT_SIZE_K(256) 0x58800000 DT_SIZE_K(256)>;
+			reg-names = "local", "global";
+			ranges = <0x20000000 0x58800000 DT_SIZE_K(256)>;
+			zephyr,memory-region = "DTCM";
+		};
 	};
 };
 

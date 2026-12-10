@@ -99,7 +99,16 @@ static inline void dwc3_desc_invd(void *addr, size_t size)
 /* Memory is identity mapped for DMA */
 static inline uint64_t dwc3_dma_addr(const void *addr)
 {
+#ifdef CONFIG_EXTERNAL_ADDRESS_TRANSLATION
+	uintptr_t phys;
+	int ret;
+	ret = sys_mm_drv_page_phys_get((void *)addr, &phys);
+
+	__ASSERT(ret == 0 || ret == -EFAULT, "Expected to be valid or unmapped value");
+	return (uint64_t)(ret == 0 ? phys : (uintptr_t)addr);
+#else
 	return (uint64_t)(uintptr_t)addr;
+#endif
 }
 
 static inline uint8_t dwc3_ep_number(const uint8_t ep)

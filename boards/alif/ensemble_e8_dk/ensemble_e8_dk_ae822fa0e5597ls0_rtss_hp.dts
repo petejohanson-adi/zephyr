@@ -24,9 +24,36 @@
 		zephyr,crc = &crc0;
 		zephyr,flash = &mram;
 		zephyr,code-partition = &slot0_partition;
-		zephyr,sram = &dtcm;
+		zephyr,sram = &dtcm_secure;
+		zephyr,nocache-region = &dtcm_ns;
 		zephyr,console = &uart4;
 		zephyr,shell-uart = &uart4;
+	};
+
+	tcm {
+		/delete-node/ dtcm@20000000 ;
+
+		/* Setup a carved out NS region for DMA acccess for Ethernet/USB */
+		dtcm_ns: dtcm_ns@20000000 {
+			compatible = "zephyr,memory-region", "arm,dtcm";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			reg = <0x20000000 DT_SIZE_K(32) 0x50800000 DT_SIZE_K(32)>;
+			reg-names = "local", "global";
+			ranges = <0x20000000 0x50800000 DT_SIZE_K(32)>;
+			zephyr,memory-region = "DTCM_NS";
+			zephyr,memory-attr = <(DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE) | DT_MEM_DMA)>;
+		};
+
+		dtcm_secure: dtcm_secure@20008000 {
+			compatible = "zephyr,memory-region", "arm,dtcm";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			reg = <0x20008000 DT_SIZE_K(1024-32)>;
+			zephyr,memory-region = "DTCM_SECURE";
+		};
 	};
 };
 
@@ -69,4 +96,12 @@ slot1_partition: &rtss_hp_slot1_partition {};
 		/* A node does not follow the status of its bus */
 		status = "disabled";
 	};
+};
+
+&phy_pwr {
+       status = "okay";
+};
+
+zephyr_udc0: &usb {
+       status = "okay";
 };

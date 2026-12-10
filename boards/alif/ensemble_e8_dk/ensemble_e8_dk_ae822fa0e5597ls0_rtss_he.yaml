@@ -17,3 +17,5 @@ supported:
   - i3c
   - mspi
   - spi
+  - usb_device
+  - usbd

@@ -14,4 +14,15 @@ configdefault ETH_DRIVER
 config GPIO
 	default y if SPI
 
+Z_MEM_REGION_COMPAT := zephyr,memory-region
+Z_MEM_REGION_REG_NAMES := reg-names
+
+E8_HAS_MAPPINGS := $(dt_compat_any_has_prop,$(Z_MEM_REGION_COMPAT),$(Z_MEM_REGION_REG_NAMES))
+
+configdefault MM_DRV
+	default y if $(E8_HAS_MAPPINGS)
+
+configdefault EXTERNAL_ADDRESS_TRANSLATION
+	default y if $(E8_HAS_MAPPINGS)
+
 endif # BOARD_ENSEMBLE_E8_DK

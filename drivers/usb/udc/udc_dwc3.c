@@ -99,7 +99,7 @@ static inline void dwc3_desc_invd(void *addr, size_t size)
 /* Memory is identity mapped for DMA */
 static inline uint64_t dwc3_dma_addr(const void *addr)
 {
-	return (uint64_t)(uintptr_t)addr;
+	return (uint64_t)k_mem_phys_addr((void *)addr);
 }
 
 static inline uint8_t dwc3_ep_number(const uint8_t ep)

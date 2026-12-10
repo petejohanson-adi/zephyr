@@ -9,6 +9,7 @@
 / {
 	chosen {
 		zephyr,sram = &sram0;
+		/delete-property/ zephyr,nocache-region;
 	};
 };
 

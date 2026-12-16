@@ -173,3 +173,8 @@
 	interrupts = <43 0>, <44 0>;
 	interrupt-names = "recv", "send";
 };
+
+&usb {
+	interrupt-parent = <&nvic>;
+	interrupts = <101 0>;
+};

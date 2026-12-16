@@ -635,6 +635,10 @@ struct udc_dwc3_quirk_functions {
 
 #if DT_HAS_COMPAT_STATUS_OKAY(rockchip_rk3588_dwc3)
 #include "udc_dwc3_rk3588.h"
+
+#elif DT_HAS_COMPAT_STATUS_OKAY(alif_ensemble_usb_device)
+#include "udc_dwc3_alif.h"
+
 #endif
 
 #ifndef UDC_DWC3_QUIRK_DEFINE

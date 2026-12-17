@@ -698,6 +698,11 @@ static void udc_dwc3_unlock(const struct device *const dev)
 	udc_unlock_internal(dev);
 }
 
+static inline uint64_t udc_dwc3_dma_addr(void *addr)
+{
+	return (uint64_t)(uintptr_t)addr;
+}
+
 /*
  * Commands
  *
@@ -887,6 +892,7 @@ static int udc_dwc3_depcmd_start_xfer(const struct device *const dev,
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 	uint32_t reg;
 	int ret;
+	uint64_t phys;
 
 	/* Make sure the device is in U0 state, assuming TX FIFO is empty */
 	reg = sys_read32(base + UDC_DWC3_DCTL);
@@ -894,8 +900,9 @@ static int udc_dwc3_depcmd_start_xfer(const struct device *const dev,
 	reg |= UDC_DWC3_DCTL_ULSTCHNGREQ_REMOTEWAKEUP;
 	sys_write32(reg, base + UDC_DWC3_DCTL);
 
-	sys_write32(HI32((uintptr_t)ep_data->trb_buf), base + UDC_DWC3_DEPCMDPAR0(ep_data->epn));
-	sys_write32(LO32((uintptr_t)ep_data->trb_buf), base + UDC_DWC3_DEPCMDPAR1(ep_data->epn));
+	phys = udc_dwc3_dma_addr(ep_data->trb_buf);
+	sys_write32(HI32(phys), base + UDC_DWC3_DEPCMDPAR0(ep_data->epn));
+	sys_write32(LO32(phys), base + UDC_DWC3_DEPCMDPAR1(ep_data->epn));
 
 	ret = udc_dwc3_depcmd(dev, UDC_DWC3_DEPCMD(ep_data->epn),
 			      UDC_DWC3_DEPCMD_DEPSTRTXFER, &ep_data->xferrscidx);
@@ -1016,6 +1023,7 @@ static int udc_dwc3_push_trb(struct udc_dwc3_ep_data *const ep_data,
 				     struct net_buf *const buf, const uint32_t ctrl)
 {
 	volatile struct udc_dwc3_trb *const trb = &ep_data->trb_buf[ep_data->head];
+	uint64_t phys = udc_dwc3_dma_addr(buf->data);
 
 	/* If the next TRB in the chain is still owned by the hardware, need
 	 * to retry later when more resources become available.
@@ -1026,8 +1034,8 @@ static int udc_dwc3_push_trb(struct udc_dwc3_ep_data *const ep_data,
 	}
 
 	/* TRB# with one more chunk of data */
-	trb->addr_lo = LO32((uintptr_t)buf->data);
-	trb->addr_hi = HI32((uintptr_t)buf->data);
+	trb->addr_lo = LO32(phys);
+	trb->addr_hi = HI32(phys);
 	trb->status = USB_EP_DIR_IS_IN(ep_data->cfg.addr) ? buf->len : buf->size;
 	dwc3_cache_flush_trb_buf(ep_data);
 
@@ -1101,6 +1109,7 @@ static int udc_dwc3_trb_nonctrl_init(const struct device *const dev,
 {
 	volatile struct udc_dwc3_trb *trb = ep_data->trb_buf;
 	const uint32_t i = CONFIG_UDC_DWC3_TRB_NUM - 1;
+	uint64_t phys = udc_dwc3_dma_addr(ep_data->trb_buf);
 
 	LOG_DBG("Initializing normal TRB");
 
@@ -1108,8 +1117,8 @@ static int udc_dwc3_trb_nonctrl_init(const struct device *const dev,
 	memset((void *)trb, 0x00, sizeof(*trb) * CONFIG_UDC_DWC3_TRB_NUM);
 
 	/* TRB LINK that loops the ring buffer back to the beginning */
-	trb[i].addr_lo = LO32((uintptr_t)ep_data->trb_buf);
-	trb[i].addr_hi = HI32((uintptr_t)ep_data->trb_buf);
+	trb[i].addr_lo = LO32(phys);
+	trb[i].addr_hi = HI32(phys);
 	trb[i].ctrl = UDC_DWC3_TRB_CTRL_TRBCTL_LINK_TRB | UDC_DWC3_TRB_CTRL_HWO;
 	dwc3_cache_flush_trb_buf(ep_data);
 
@@ -1123,9 +1132,10 @@ static int udc_dwc3_trb_ctrl_out(const struct device *const dev, struct net_buf 
 	const struct udc_dwc3_config *const cfg = dev->config;
 	struct udc_dwc3_ep_data *const ep_data = &cfg->ep_data[0];
 	volatile struct udc_dwc3_trb *const trb = ep_data->trb_buf;
+	uint64_t phys = udc_dwc3_dma_addr(buf->data);
 
-	trb[0].addr_lo = LO32((uintptr_t)buf->data);
-	trb[0].addr_hi = HI32((uintptr_t)buf->data);
+	trb[0].addr_lo = LO32(phys);
+	trb[0].addr_hi = HI32(phys);
 	trb[0].status = buf->size;
 	dwc3_cache_flush_trb_buf(ep_data);
 
@@ -1142,13 +1152,14 @@ static int udc_dwc3_trb_ctrl_in(const struct device *const dev,
 	const struct udc_dwc3_config *const cfg = dev->config;
 	struct udc_dwc3_ep_data *const ep_data = &cfg->ep_data[1];
 	volatile struct udc_dwc3_trb *const trb = ep_data->trb_buf;
+	uint64_t phys = udc_dwc3_dma_addr(buf->data);
+
+	trb[0].addr_lo = LO32(phys);
+	trb[0].addr_hi = HI32(phys);
+	trb[0].status = buf->len;
+	dwc3_cache_flush_trb_buf(ep_data);
 
 	if (udc_ep_buf_has_zlp(buf)) {
-		trb[0].addr_lo = LO32((uintptr_t)buf->data);
-		trb[0].addr_hi = HI32((uintptr_t)buf->data);
-		trb[0].status = buf->len;
-		dwc3_cache_flush_trb_buf(ep_data);
-
 		trb[0].ctrl = ctrl | UDC_DWC3_TRB_CTRL_CHN | UDC_DWC3_TRB_CTRL_HWO;
 		dwc3_cache_flush_trb_buf(ep_data);
 
@@ -1160,11 +1171,6 @@ static int udc_dwc3_trb_ctrl_in(const struct device *const dev,
 		trb[1].ctrl = ctrl | UDC_DWC3_TRB_CTRL_LST | UDC_DWC3_TRB_CTRL_HWO;
 		dwc3_cache_flush_trb_buf(ep_data);
 	} else {
-		trb[0].addr_lo = LO32((uintptr_t)buf->data);
-		trb[0].addr_hi = HI32((uintptr_t)buf->data);
-		trb[0].status = buf->len;
-		dwc3_cache_flush_trb_buf(ep_data);
-
 		trb[0].ctrl = ctrl | UDC_DWC3_TRB_CTRL_LST | UDC_DWC3_TRB_CTRL_HWO;
 		dwc3_cache_flush_trb_buf(ep_data);
 	}
@@ -1404,6 +1410,7 @@ static int udc_dwc3_on_soft_reset(const struct device *const dev)
 	const struct udc_dwc3_config *const cfg = dev->config;
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
 	uint32_t reg;
+	uint64_t evt_buf_phys = udc_dwc3_dma_addr((void *)cfg->evt_buf);
 
 	/* Read the chip identification */
 	reg = sys_read32(base + UDC_DWC3_GCOREID);
@@ -1415,8 +1422,8 @@ static int udc_dwc3_on_soft_reset(const struct device *const dev)
 		return -EIO;
 	}
 
-	sys_write32(HI32((uintptr_t)cfg->evt_buf), base + UDC_DWC3_GEVNTADR_HI(0));
-	sys_write32(LO32((uintptr_t)cfg->evt_buf), base + UDC_DWC3_GEVNTADR_LO(0));
+	sys_write32(HI32(evt_buf_phys), base + UDC_DWC3_GEVNTADR_HI(0));
+	sys_write32(LO32(evt_buf_phys), base + UDC_DWC3_GEVNTADR_LO(0));
 	reg = CONFIG_UDC_DWC3_EVENTS_NUM * sizeof(uint32_t);
 	sys_write32(reg, base + UDC_DWC3_GEVNTSIZ(0));
 	LOG_INF("Enabling events, buffer size is %u bytes", reg);

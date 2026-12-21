@@ -1372,6 +1372,21 @@ end:
 	}
 }
 
+static void udc_dwc3_dev_soft_reset(const struct device *const dev)
+{
+	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
+	uint32_t reg;
+
+	/* Configure and reset the Device Controller */
+	/* TODO confirm that DWC_USB3_EN_LPM_ERRATA == 1 */
+	reg = UDC_DWC3_DCTL_CSFTRST;
+	reg |= FIELD_PREP(UDC_DWC3_DCTL_LPM_NYET_THRES_MASK, 15);
+	sys_write32(reg, base + UDC_DWC3_DCTL);
+	while (sys_read32(base + UDC_DWC3_DCTL) & UDC_DWC3_DCTL_CSFTRST) {
+		continue;
+	}
+}
+
 /*
  * Events
  *
@@ -1384,7 +1399,6 @@ static int udc_dwc3_on_soft_reset(const struct device *const dev)
 {
 	const struct udc_dwc3_config *const cfg = dev->config;
 	const mm_reg_t base = DEVICE_MMIO_NAMED_GET(dev, base);
-	k_timepoint_t timepoint = sys_timepoint_calc(SOFT_RESET_TIMEOUT);
 	uint32_t reg;
 
 	/* Read the chip identification */
@@ -1406,23 +1420,6 @@ static int udc_dwc3_on_soft_reset(const struct device *const dev)
 
 	/* Make sure the event buffer config propagated before risking generating events */
 	k_sleep(K_USEC(100));
-
-	/* Configure it to device mode */
-	reg = sys_read32(base + UDC_DWC3_GCTL);
-	reg &= ~UDC_DWC3_GCTL_PRTCAPDIR_MASK;
-	reg |= UDC_DWC3_GCTL_PRTCAPDIR_DEVICE;
-	sys_write32(reg, base + UDC_DWC3_GCTL);
-
-	/* Configure and reset the Device Controller */
-	reg = UDC_DWC3_DCTL_CSFTRST;
-	reg |= FIELD_PREP(UDC_DWC3_DCTL_LPM_NYET_THRES_MASK, 15);
-	sys_write32(reg, base + UDC_DWC3_DCTL);
-	while ((sys_read32(base + UDC_DWC3_DCTL) & UDC_DWC3_DCTL_CSFTRST) != 0) {
-		if (sys_timepoint_expired(timepoint)) {
-			LOG_ERR("Soft reset timed out");
-			return -ETIMEDOUT;
-		}
-	}
 
 	/* Minimum sane defaults as advised by the datasheet */
 	reg = sys_read32(base + UDC_DWC3_GSBUSCFG0);
@@ -2494,6 +2491,17 @@ static int udc_dwc3_init(const struct device *const dev)
 			(void *)cfg->evt_buf, CONFIG_UDC_DWC3_EVENTS_NUM * sizeof(uint32_t));
 	}
 
+	/* Configure it to device mode */
+	reg = sys_read32(base + UDC_DWC3_GCTL);
+	reg &= ~UDC_DWC3_GCTL_PRTCAPDIR_MASK;
+	reg |= UDC_DWC3_GCTL_PRTCAPDIR_DEVICE;
+	sys_write32(reg, base + UDC_DWC3_GCTL);
+
+	/* Configure and reset the Device Controller */
+	/* TODO confirm that DWC_USB3_EN_LPM_ERRATA == 1 */
+	udc_dwc3_dev_soft_reset(dev);
+	k_sleep(K_USEC(100));
+
 	/* Issue a soft reset to the core and USB2 and USB3 PHY */
 	sys_set_bits(base + UDC_DWC3_GCTL, UDC_DWC3_GCTL_CORESOFTRESET);
 	sys_set_bits(base + UDC_DWC3_GUSB3PIPECTL, UDC_DWC3_GUSB3PIPECTL_PHYSOFTRST);
@@ -2504,6 +2512,8 @@ static int udc_dwc3_init(const struct device *const dev)
 	/* Teriminate the reset of the USB2 and USB3 PHY first */
 	sys_clear_bits(base + UDC_DWC3_GUSB3PIPECTL, UDC_DWC3_GUSB3PIPECTL_PHYSOFTRST);
 	sys_clear_bits(base + UDC_DWC3_GUSB2PHYCFG, UDC_DWC3_GUSB2PHYCFG_PHYSOFTRST);
+
+	k_sleep(K_USEC(100));
 
 	/* Teriminate the reset of the DWC3 core after it */
 	sys_clear_bits(base + UDC_DWC3_GCTL, UDC_DWC3_GCTL_CORESOFTRESET);

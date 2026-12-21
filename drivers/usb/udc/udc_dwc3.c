@@ -13,6 +13,7 @@
 #include <zephyr/cache.h>
 #include <zephyr/drivers/usb/udc.h>
 #include <zephyr/drivers/clock_control.h>
+#include <zephyr/drivers/mm/system_mm.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/device_mmio.h>
 #include <zephyr/sys/util.h>
@@ -700,7 +701,16 @@ static void udc_dwc3_unlock(const struct device *const dev)
 
 static inline uint64_t udc_dwc3_dma_addr(void *addr)
 {
+#ifdef CONFIG_EXTERNAL_ADDRESS_TRANSLATION
+	uintptr_t phys;
+	int ret;
+	ret = sys_mm_drv_page_phys_get((void *)addr, &phys);
+
+	__ASSERT(ret == 0 || ret == -EFAULT, "Expected to be valid or unmapped value");
+	return (uint64_t)(ret == 0 ? phys : (uintptr_t)addr);
+#else
 	return (uint64_t)(uintptr_t)addr;
+#endif
 }
 
 /*
